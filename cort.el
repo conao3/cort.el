@@ -152,8 +152,25 @@ Please see original function for FORM, ENVIRONMENT usage."
        (ignore ,form)
      (,conditions t)))
 
+(defun cort--register-tests (name case-list)
+  "Replace the definition for NAME.
+CASE-LIST holds the new cases in declaration order."
+  (let* ((same-definition
+          (lambda (test)
+            (let ((definition (nthcdr 8 test)))
+              (and definition (eq (car definition) name)))))
+         (position (cl-position-if same-definition cort-test-cases))
+         (tests (nreverse case-list)))
+    (setq cort-test-cases
+          (if position
+              (append (cl-subseq cort-test-cases 0 position)
+                      tests
+                      (cl-remove-if same-definition
+                                    (nthcdr position cort-test-cases)))
+            (nconc tests cort-test-cases)))))
+
 (defmacro cort-deftest (name testlst)
-  "Define a test case with the NAME.
+  "Define or replace the test cases for NAME.
 TESTLST evaluates at macro expansion time to a list of test forms.
 A comparison has the form (:COMPFUN GIVEN EXPECT BEFOREFN AFTERFN).
 An error test has the form (:cort-error EXPECTED-ERROR FORM).
@@ -162,7 +179,9 @@ The `:error' keyword is an alias for `:cort-error'."
   (let* ((count 0)
          (testlst* (eval testlst))
          (suffixp (< 1 (length testlst*))))
-    `(progn
+    `(cort--register-tests
+      ',name
+      (list
        ,@(mapcar (lambda (test)
                    (setq count (1+ count))
                    (let* ((test-name (if suffixp
@@ -173,20 +192,19 @@ The `:error' keyword is an alias for `:cort-error'."
                           (expect (nth 2 test))
                           (before (nth 3 test))
                           (after (nth 4 test)))
-                     `(add-to-list
-                       'cort-test-cases
-                       (list ',test-name ',method ',given ',expect
-                             ,(if (eq (car-safe before) 'lambda)
-                                  `(function ,before)
-                                `',before)
-                             ,(if (eq (car-safe after) 'lambda)
-                                  `(function ,after)
-                                `',after)
-                             ,@(if (memq method '(:cort-error :error))
-                                   `(nil (lambda ()
-                                           ,(cort--error-check-form given expect)))
-                                 `((lambda () ,given) (lambda () ,expect)))))))
-                 testlst*))))
+                     `(list ',test-name ',method ',given ',expect
+                            ,(if (eq (car-safe before) 'lambda)
+                                 `(function ,before)
+                               `',before)
+                            ,(if (eq (car-safe after) 'lambda)
+                                 `(function ,after)
+                               `',after)
+                            ,@(if (memq method '(:cort-error :error))
+                                  `(nil (lambda ()
+                                          ,(cort--error-check-form given expect)))
+                                `((lambda () ,given) (lambda () ,expect)))
+                            ',name)))
+                 testlst*)))))
 
 
 ;;; generate

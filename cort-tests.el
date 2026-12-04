@@ -201,6 +201,35 @@
                         (string-match-p "^-old\n[+]new$" output) t)))))
      '((1 1 0) t))))
 
+(cort-deftest redefine-tests
+  '((:equal
+     (let ((cort-test-cases nil)
+           ran)
+       (cort-deftest reload-fixture-1
+         '((:eq (push 'first ran) ran)))
+       (cort-deftest reload-fixture
+         '((:eq (push 'old-first ran) ran)
+           (:eq (push 'old-second ran) ran)
+           (:eq (push 'old-third ran) ran)))
+       (cort-deftest reload-neighbor
+         '((:eq (push 'last ran) ran)))
+       (cort-deftest reload-fixture
+         '((:eq (push 'new-first ran) ran)
+           (:eq (push 'new-second ran) ran)))
+       (let (counts)
+         (with-output-to-string (setq counts (cort-test-run-1)))
+         (list counts (reverse ran))))
+     '((4 0 0) (first new-first new-second last)))
+    (:equal
+     (let ((cort-test-cases nil))
+       (cort-deftest reload-fixture
+         '((:eq 'old 'old) (:eq 'old 'old)))
+       (cort-deftest reload-fixture '((:eq 'single 'single)))
+       (let ((after-single (mapcar #'car cort-test-cases)))
+         (cort-deftest reload-fixture nil)
+         (list after-single cort-test-cases)))
+     '((reload-fixture) nil))))
+
 ;; (provide 'cort-tests)
 
 ;;; cort-tests.el ends here
