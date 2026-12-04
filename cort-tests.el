@@ -30,9 +30,13 @@
 (defun quote-a ()
   'a)
 
-(defvar var 'a)
+(defvar cort-test-var 'a)
+(defvar cort-var)
+(defvar cort-var2)
+(defvar cort-var3)
+
 (cort-deftest simple
-  '((:equal var
+  '((:equal cort-test-var
             'a)
     (:= 100
         100)))
@@ -75,10 +79,10 @@
   '((:= (string-match "bc" "abcd") 1)))
 
 (cort-deftest err
-  '((:cort-error 'void-function (a 'a))
-    (:cort-error 'error (a 'a))
+  '((:cort-error 'void-function (funcall (make-symbol "undefined-function") 'a))
+    (:cort-error 'error (funcall (make-symbol "undefined-function") 'a))
     (:cort-error 'arith-error (/ 1 0))
-    (:cort-error 'void-variable (+ 1 a))))
+    (:cort-error 'void-variable (symbol-value (make-symbol "unbound-variable")))))
 
 (cort-deftest generate
   (cort-generate :equal

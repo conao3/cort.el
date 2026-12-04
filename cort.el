@@ -149,7 +149,7 @@ Please see original function for FORM, ENVIRONMENT usage."
   (when (eq (car-safe conditions) 'quote)
     (setq conditions (cadr conditions)))
   `(condition-case nil
-       (progn ,form nil)
+       (ignore ,form)
      (,conditions t)))
 
 (defmacro cort-deftest (name testlst)
@@ -300,7 +300,7 @@ Eval BEFOREFN and AFTERFN."
         (when expected-file (delete-file expected-file))))))
 
 (defun cort-test-run-1 ()
-  "Execute and report the tests in `cort-test-cases'.
+  "Execute and report each test in `cort-test-cases'.
 Return the total, failed and errored counts as a list."
   (let ((testc  (length cort-test-cases))
         (failc  0)
@@ -383,7 +383,7 @@ Return the total, failed and errored counts as a list."
           (princ "\n"))))))
 
 (defun cort--run (report-p)
-  "Run all tests, printing the failure summary when REPORT-P is non-nil."
+  "Run the test suite and print the failure summary if REPORT-P is non-nil."
   (with-ansi-princ
    "\n"
    (yellow (format "Running %d tests..." (length cort-test-cases))) "\n"
@@ -404,7 +404,7 @@ Return the total, failed and errored counts as a list."
 
 ;;;###autoload
 (defun cort-test-run ()
-  "Run all tests and display a results buffer when called interactively.
+  "Run the test suite and display a results buffer when called interactively.
 In batch or from Lisp, print results and signal an error if any test
 fails or errors."
   (interactive)
