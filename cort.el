@@ -30,6 +30,7 @@
 
 (require 'cl-lib)
 (require 'ansi)
+(require 'ansi-color)
 
 (defgroup cort nil
   "Simplify elisp test framework."
@@ -43,6 +44,8 @@ Output just dot when success test."
 
 (defvar cort-test-cases nil
   "Test list such as ((TEST-NAME VALUE)...).")
+
+(defconst cort--report-buffer "*Cort Results*")
 
 
 ;;; functions
@@ -141,12 +144,20 @@ Please see original function for FORM, ENVIRONMENT usage."
 
 ;;; deftest
 
+(defun cort--error-check-form (conditions form)
+  "Return code to check that FORM signals one of CONDITIONS."
+  (when (eq (car-safe conditions) 'quote)
+    (setq conditions (cadr conditions)))
+  `(condition-case nil
+       (progn ,form nil)
+     (,conditions t)))
+
 (defmacro cort-deftest (name testlst)
   "Define a test case with the NAME.
-TESTLST is list of forms as below.
-
-basic         : (:COMPFUN GIVEN EXPECT BEFOREFN AFTERFN)
-error testcase: (:cort-error EXPECTED-ERROR FORM)"
+TESTLST evaluates at macro expansion time to a list of test forms.
+A comparison has the form (:COMPFUN GIVEN EXPECT BEFOREFN AFTERFN).
+An error test has the form (:cort-error EXPECTED-ERROR FORM).
+The `:error' keyword is an alias for `:cort-error'."
   (declare (indent 1))
   (let* ((count 0)
          (testlst* (eval testlst))
@@ -154,12 +165,27 @@ error testcase: (:cort-error EXPECTED-ERROR FORM)"
     `(progn
        ,@(mapcar (lambda (test)
                    (setq count (1+ count))
-                   `(add-to-list 'cort-test-cases
-                                 '(,(if suffixp
-                                        (make-symbol
-                                         (format "%s-%s" (symbol-name name) count))
-                                      name)
-                                   ,@test)))
+                   (let* ((test-name (if suffixp
+                                         (make-symbol (format "%s-%s" name count))
+                                       name))
+                          (method (nth 0 test))
+                          (given (nth 1 test))
+                          (expect (nth 2 test))
+                          (before (nth 3 test))
+                          (after (nth 4 test)))
+                     `(add-to-list
+                       'cort-test-cases
+                       (list ',test-name ',method ',given ',expect
+                             ,(if (eq (car-safe before) 'lambda)
+                                  `(function ,before)
+                                `',before)
+                             ,(if (eq (car-safe after) 'lambda)
+                                  `(function ,after)
+                                `',after)
+                             ,@(if (memq method '(:cort-error :error))
+                                   `(nil (lambda ()
+                                           ,(cort--error-check-form given expect)))
+                                 `((lambda () ,given) (lambda () ,expect)))))))
                  testlst*))))
 
 
@@ -252,11 +278,30 @@ Eval BEFOREFN and AFTERFN."
   (setq cort-test-cases nil)
   (message "prune tests completed."))
 
+(defun cort--diff (returned expected)
+  "Return a unified diff for RETURNED and EXPECTED, if available."
+  (let ((diff (executable-find "diff"))
+        returned-file expected-file)
+    (when diff
+      (unwind-protect
+          (progn
+            (setq returned-file (make-temp-file "cort-returned-")
+                  expected-file (make-temp-file "cort-expected-"))
+            (with-temp-file returned-file
+              (insert (cort-pp returned) "\n"))
+            (with-temp-file expected-file
+              (insert (cort-pp expected) "\n"))
+            (with-temp-buffer
+              (when (eq 1 (call-process diff nil t nil "-u"
+                                        "-L" "Returned" "-L" "Expected"
+                                        returned-file expected-file))
+                (buffer-string))))
+        (when returned-file (delete-file returned-file))
+        (when expected-file (delete-file expected-file))))))
+
 (defun cort-test-run-1 ()
-  "Actually execute test of `cort-test-cases'.
-TEST expect (METHOD EXPECT GIVEN).
-Evaluate GIVEN to check it match EXPECT.
-Return list of (testc failc errorc)"
+  "Execute and report the tests in `cort-test-cases'.
+Return the total, failed and errored counts as a list."
   (let ((testc  (length cort-test-cases))
         (failc  0)
         (errorc 0)
@@ -269,35 +314,35 @@ Return list of (testc failc errorc)"
              (expect (nth 3 test))
              (beforefn (nth 4 test))
              (afterfn  (nth 5 test))
-             (method-errorp (eq method :cort-error))
+             (given-fn (nth 6 test))
+             (expect-fn (nth 7 test))
+             (method-errorp (memq method '(:cort-error :error)))
              err-before err-after
              err res ret exp)
         (when beforefn
           (condition-case e (funcall beforefn) (error (setq err-before e))))
 
-        (setq res
-              (condition-case e
-                  (cond
-                   (method-errorp
-                    (eval
-                     `(condition-case err
-                          ,(nth 3 test)
-                        (,(nth 2 test) t))))
-                   (t
-                    (setq ret (eval given))
-                    (setq exp (eval expect))
-                    (funcall (intern (substring (symbol-name method) 1)) ret exp)))
-                (error
-                 (setq err e) nil)))
+        (unless err-before
+          (setq res
+                (condition-case e
+                    (if method-errorp
+                        (if expect-fn
+                            (funcall expect-fn)
+                          (eval (cort--error-check-form given expect)))
+                      (setq ret (if given-fn (funcall given-fn) (eval given))
+                            exp (if expect-fn (funcall expect-fn) (eval expect)))
+                      (funcall (intern (substring (symbol-name method) 1)) ret exp))
+                  (error
+                   (setq err e) nil))))
 
         (when afterfn
           (condition-case e (funcall afterfn res err ret exp) (error (setq err-after e))))
 
         (cond
-         (err (cl-incf errorc))
+         ((or err err-before err-after) (cl-incf errorc))
          ((not res) (cl-incf failc)))
 
-        (if res
+        (if (and res (not err-after))
             (if (not cort-silence)
                 (with-ansi-princ
                  (format "%s %s\n" (cyan "[PASSED]") name))
@@ -307,48 +352,38 @@ Return list of (testc failc errorc)"
           (unless (= -1 dots) (princ "\n") (setq dots -1))
 
           (with-ansi-princ
-           (if err
+           (if (or err err-before err-after)
                (format "%s %s\n" (magenta "<<ERROR>>") name)
              (format "%s %s\n" (red "[FAILED]") name)))
 
-          (if method-errorp
+          (unless (or err-before res)
+            (if method-errorp
+                (with-ansi-princ
+                 (format "%s\n%s\n" (yellow "Given:") (cort-pp expect))
+                 (format "%s %s\n" (yellow "Expected-error:") (cort-pp given))
+                 (if err
+                     (format "%s %s\n" (yellow "Unexpected-error:") (cort-pp err))
+                   "No error was signaled.\n"))
               (with-ansi-princ
-               (format "%s\n%s\n" (yellow "Given:") (cort-pp expect))
-               (format "%s   %s\n" (yellow "Expected-error:") (cort-pp given))
-               (format "%s %s\n" (yellow "Unexpected-error:") (cort-pp err)))
-            (with-ansi-princ
-             (format "< Tested with %s >\n" (yellow (prin1-to-string method)))
-             (format "%s\n%s\n" (yellow "Given:") (cort-pp given))
-             (if err
-                 (format "%s %s\n" (yellow "Unexpected-error:") (cort-pp err))
-               (format "%s\n%s\n" (yellow "Returned:") (cort-pp ret)))
-             (format "%s\n%s\n" (yellow "Expected:") (cort-pp expect))
-             (when (and (not err) (executable-find "diff"))
-               (let ((retfile (make-temp-file
-                               "cort-returned-" nil nil))
-                     (expfile (make-temp-file
-                               "cort-expected-" nil nil)))
-                 (with-temp-file retfile
-                   (insert (format "%s\n" (cort-pp ret))))
-                 (with-temp-file expfile
-                   (insert (format "%s\n" (cort-pp exp))))
-                 (unwind-protect
-                     (format "%s\n%s"
-                             (yellow "Diff:")
-                             (with-output-to-string
-                               (call-process "diff" nil standard-output nil
-                                             "-u" retfile expfile)))
-                   (delete-file retfile)
-                   (delete-file expfile))))
-             (when err-before
-               (format "%s %s\n" (yellow "Error-before-hook:") (cort-pp err-before)))
-             (when err-after
-               (format "%s %s\n" (yellow "Error-after-hook:") (cort-pp err-after)))))
+               (format "< Tested with %s >\n" (yellow (prin1-to-string method)))
+               (format "%s\n%s\n" (yellow "Given:") (cort-pp given))
+               (if err
+                   (format "%s %s\n" (yellow "Unexpected-error:") (cort-pp err))
+                 (format "%s\n%s\n" (yellow "Returned:") (cort-pp ret)))
+               (format "%s\n%s\n" (yellow "Expected:") (cort-pp expect))
+               (unless err
+                 (let ((diff (cort--diff ret exp)))
+                   (when diff (format "%s\n%s" (yellow "Diff:") diff)))))))
+          (with-ansi-princ
+           (when err-before
+             (format "%s %s\n" (yellow "Error-before-hook:") (cort-pp err-before)))
+           (when err-after
+             (format "%s %s\n" (yellow "Error-after-hook:") (cort-pp err-after))))
 
           (princ "\n"))))))
 
-(defun cort-test-run ()
-  "Run all test."
+(defun cort--run (report-p)
+  "Run all tests, printing the failure summary when REPORT-P is non-nil."
   (with-ansi-princ
    "\n"
    (yellow (format "Running %d tests..." (length cort-test-cases))) "\n"
@@ -357,19 +392,34 @@ Return list of (testc failc errorc)"
   (let* ((res    (cort-test-run-1))
          (testc  (nth 0 res))
          (failc  (nth 1 res))
-         (errorc (nth 2 res)))
-
+         (errorc (nth 2 res))
+         (failed (or (< 0 failc) (< 0 errorc)))
+         (summary (format "===== Run %2d Tests, %2d Expected, %2d Failed, %2d Errored on Emacs-%s ====="
+                          testc (- testc failc errorc) failc errorc emacs-version)))
     (princ "\n\n")
-    (if (or (< 0 failc) (< 0 errorc))
-        (error
-         (with-ansi
-          (red (format "===== Run %2d Tests, %2d Expected, %2d Failed, %2d Errored on Emacs-%s ====="
-                       testc (- testc failc errorc) failc errorc emacs-version))
-          "\n\n"))
-      (with-ansi-princ
-       (blue (format "===== Run %2d Tests, %2d Expected, %2d Failed, %2d Errored on Emacs-%s ====="
-                     testc (- testc failc errorc) failc errorc emacs-version))
-       "\n\n"))))
+    (setq summary (with-ansi (if failed (red summary) (blue summary)) "\n\n"))
+    (if (and failed (not report-p))
+        (error "%s" summary)
+      (princ summary))))
+
+;;;###autoload
+(defun cort-test-run ()
+  "Run all tests and display a results buffer when called interactively.
+In batch or from Lisp, print results and signal an error if any test
+fails or errors."
+  (interactive)
+  (if (and (not noninteractive) (called-interactively-p 'interactive))
+      (let ((output (with-output-to-string (cort--run t)))
+            (buffer (get-buffer-create cort--report-buffer)))
+        (with-current-buffer buffer
+          (special-mode)
+          (let ((inhibit-read-only t))
+            (erase-buffer)
+            (insert output)
+            (ansi-color-apply-on-region (point-min) (point-max))
+            (goto-char (point-min))))
+        (pop-to-buffer-same-window buffer))
+    (cort--run nil)))
 
 (defun cort-test-run-silence ()
   "Run all test with silence."

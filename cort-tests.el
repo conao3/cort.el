@@ -136,6 +136,67 @@
 (cort-deftest cort-generate-with-hook-after-check
   '((:equal cort-var3 0)))
 
+(cort-deftest lexical-evaluation
+  '((:equal
+     (let ((cort-test-cases nil)
+           (value "outer"))
+       (cort-deftest lexical-fixture
+         '((:string= value "inner"
+                     (lambda () (setq value "inner"))
+                     (lambda (_result _error _returned _expected)
+                       (setq value "after")))
+           (:equal value "after")
+           (:error arith-error
+                   (if (equal value "after") (/ 1 0) nil))))
+       (let (counts)
+         (with-output-to-string (setq counts (cort-test-run-1)))
+         counts))
+     '(3 0 0))))
+
+(cort-deftest error-report
+  '((:equal
+     (let ((cort-test-cases '((legacy-pass :cort-error 'error (error "legacy"))))
+           counts)
+       (cort-deftest error-fixture
+         '((:cort-error 'error 'truthy)
+           (:error 'error nil)
+           (:cort-error 'arith-error (error "unexpected"))))
+       (let ((output (with-output-to-string (setq counts (cort-test-run-1)))))
+         (list counts
+               (and (string-match-p "No error was signaled" output) t)
+               (and (string-match-p "Unexpected-error:" output) t))))
+     '((4 2 1) t t))))
+
+(cort-deftest hook-errors
+  '((:equal
+     (let ((cort-test-cases nil)
+           (ran-body nil)
+           (ran-cleanup nil)
+           counts)
+       (cort-deftest hook-fixture
+         '((:equal (setq ran-body t) t
+                   (lambda () (error "setup"))
+                   (lambda (&rest _) (setq ran-cleanup t)))
+           (:equal 1 1 nil (lambda (&rest _) (error "cleanup")))))
+       (let ((output (with-output-to-string (setq counts (cort-test-run-1)))))
+         (list counts ran-body ran-cleanup
+               (and (string-match-p "Error-before-hook:" output) t)
+               (and (string-match-p "Error-after-hook:" output) t))))
+     '((2 0 2) nil t t t))))
+
+(cort-deftest comparison-diff
+  '((:equal
+     (let ((cort-test-cases nil)
+           counts)
+       (cort-deftest diff-fixture
+         '((:string= "alpha\nold\nomega" "alpha\nnew\nomega")))
+       (let ((output (with-output-to-string (setq counts (cort-test-run-1)))))
+         (list counts
+               (or (not (executable-find "diff"))
+                   (and (string-match-p "--- Returned\n[+][+][+] Expected" output)
+                        (string-match-p "^-old\n[+]new$" output) t)))))
+     '((1 1 0) t))))
+
 ;; (provide 'cort-tests)
 
 ;;; cort-tests.el ends here

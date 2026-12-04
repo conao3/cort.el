@@ -64,6 +64,10 @@ Run your tests with:
 (cort-test-run)
 #+end_src
 
+In Emacs, run ~M-x cort-test-run~ to open the ~*Cort Results*~ buffer
+with test statuses, failure details, and diffs when ~diff~ is available.
+Press ~q~ to return to the previous buffer.
+
 * Usage
 
 ** Basic Test Cases
@@ -82,7 +86,8 @@ This flexibility allows you to use any comparison function, making your tests ex
 
 ** Testing for Errors
 
-Use ~:cort-error~ to verify that code raises expected errors:
+Use ~:cort-error~ (or its alias ~:error~) to verify that code raises
+expected errors:
 
 #+begin_src emacs-lisp
 (cort-deftest error-handling
