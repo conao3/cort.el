@@ -28,12 +28,13 @@
 (require 'cort)
 
 (defun quote-a ()
+  "Return the symbol a."
   'a)
 
-(defvar cort-test-var 'a)
-(defvar cort-var)
-(defvar cort-var2)
-(defvar cort-var3)
+(defvar cort-test-var 'a "Fixture value for the simple tests.")
+(defvar cort-var nil "Fixture value for direct hooks.")
+(defvar cort-var2 nil "Fixture value for generated hooks.")
+(defvar cort-var3 nil "Fixture value for hooks in generated test definitions.")
 
 (cort-deftest simple
   '((:equal cort-test-var
@@ -159,12 +160,12 @@
 
 (cort-deftest error-report
   '((:equal
-     (let ((cort-test-cases '((legacy-pass :cort-error 'error (error "legacy"))))
+     (let ((cort-test-cases '((legacy-pass :cort-error 'error (error "Legacy"))))
            counts)
        (cort-deftest error-fixture
          '((:cort-error 'error 'truthy)
            (:error 'error nil)
-           (:cort-error 'arith-error (error "unexpected"))))
+           (:cort-error 'arith-error (error "Unexpected"))))
        (let ((output (with-output-to-string (setq counts (cort-test-run-1)))))
          (list counts
                (and (string-match-p "No error was signaled" output) t)
@@ -179,9 +180,9 @@
            counts)
        (cort-deftest hook-fixture
          '((:equal (setq ran-body t) t
-                   (lambda () (error "setup"))
+                   (lambda () (error "Setup"))
                    (lambda (&rest _) (setq ran-cleanup t)))
-           (:equal 1 1 nil (lambda (&rest _) (error "cleanup")))))
+           (:equal 1 1 nil (lambda (&rest _) (error "Cleanup")))))
        (let ((output (with-output-to-string (setq counts (cort-test-run-1)))))
          (list counts ran-body ran-cleanup
                (and (string-match-p "Error-before-hook:" output) t)
@@ -229,6 +230,117 @@
          (cort-deftest reload-fixture nil)
          (list after-single cort-test-cases)))
      '((reload-fixture) nil))))
+
+(cort-deftest no-error-assertion
+  '((:cort-ok nil)
+    (:equal
+     (let ((cort-test-cases nil)
+           ran counts)
+       (cl-letf (((symbol-function 'cort-ok) #'equal))
+         (cort-deftest fixture
+           '((:cort-ok (push 'ran-once ran))
+             (:cort-ok 'comparison 'comparison)))
+         (cort-deftest generated-comparison
+           (cort-generate :cort-ok '((nil nil))))
+         (with-output-to-string (setq counts (cort-test-run-1))))
+       (list counts ran))
+     '((3 0 0) (ran-once)))))
+
+(cort-deftest no-error-generation
+  (cort-generate :cort-ok
+    '((nil)
+      ((substring "string" 1)))))
+
+(cort-deftest comparison-without-diff
+  '((:equal
+     (let ((cort-test-cases nil)
+           (exec-path nil))
+       (cort-deftest fixture
+         '((:equal 'actual (identity 'wanted))))
+       (let ((output (ansi-color-apply (with-output-to-string (cort-test-run-1)))))
+         (and (string-match-p "^Expected:\nwanted$" output)
+              (not (string-match-p "^Diff:" output)))))
+     t)))
+
+(defconst cort-tests--file (or load-file-name buffer-file-name)
+  "File containing the test definitions to reload.")
+
+(defun cort-tests--batch (&rest args)
+  "Run a fresh batch Emacs with ARGS, returning its status and stdout."
+  (with-temp-buffer
+    (let ((status
+           (apply #'call-process
+                  (expand-file-name invocation-name invocation-directory)
+                  nil '(t nil) nil
+                  "-Q" "--batch"
+                  "-L" (file-name-directory (locate-library "ansi"))
+                  "-L" (file-name-directory (locate-library "cort"))
+                  args)))
+      (list status (ansi-color-apply (buffer-string))))))
+
+(defun cort-tests--batch-report (failedp form &rest patterns)
+  "Run FORM and check the batch status and report against PATTERNS.
+Expect a nonzero exit status if FAILEDP is non-nil."
+  (let* ((result (cort-tests--batch "-l" "cort" "--eval" (prin1-to-string form)
+                                   "-f" "cort-test-run"))
+         (status (car result))
+         (output (cadr result)))
+    (if (and (integerp status)
+             (if failedp (/= 0 status) (= 0 status))
+             (cl-every (lambda (pattern) (string-match-p pattern output)) patterns))
+        t
+      result)))
+
+(cort-deftest batch-report
+  '((:equal
+     (cort-tests--batch-report
+      nil
+      '(cort-deftest no-error '((:cort-ok nil)))
+      "^\\[PASSED\\] no-error$"
+      "^===== Run +1 Tests, +1 Expected, +0 Failed, +0 Errored ")
+     t)
+    (:equal
+     (cort-tests--batch-report
+      t
+      '(progn
+         (cort-deftest comparison '((:equal 'actual (identity 'wanted))))
+         (cort-deftest missing-error '((:cort-error 'error nil)))
+         (cort-deftest wrong-error '((:cort-error 'arith-error (error "Wrong condition"))))
+         (cort-deftest unexpected-error '((:cort-ok (error "Unexpected condition"))))
+         (cort-deftest no-error '((:cort-ok nil))))
+      "^\\[FAILED\\] comparison$"
+      "^Expected:\nwanted$"
+      "^\\[FAILED\\] missing-error$"
+      "^No error was signaled\\.$"
+      "^<<ERROR>> wrong-error$"
+      "^Unexpected-error: (error \"Wrong condition\")$"
+      "^<<ERROR>> unexpected-error$"
+      "^Unexpected-error: (error \"Unexpected condition\")$"
+      "^\\[PASSED\\] no-error$"
+      "^===== Run +5 Tests, +1 Expected, +2 Failed, +2 Errored ")
+     t)))
+
+(cort-deftest reload-suite
+  '((:equal
+     (let* ((result
+             (cort-tests--batch
+              "-l" cort-tests--file
+              "--eval"
+              (prin1-to-string
+               `(let ((before (mapcar (lambda (test) (symbol-name (car test)))
+                                     cort-test-cases)))
+                  (load ,cort-tests--file nil t t)
+                  (unless (equal before
+                                 (mapcar (lambda (test) (symbol-name (car test)))
+                                         cort-test-cases))
+                    (error "Reload changed the test names or order"))
+                  (princ "Reload preserved all test cases\n")))))
+            (output (cadr result)))
+       (if (and (eq 0 (car result))
+                (string-match-p "^Reload preserved all test cases$" output))
+           t
+         result))
+     t)))
 
 ;; (provide 'cort-tests)
 

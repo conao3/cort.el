@@ -18,8 +18,8 @@ cort.el provides a simple yet powerful way to write unit tests for your Emacs Li
 Key features:
 - Simple, intuitive test definition syntax
 - Support for any comparison function (~eq~, ~equal~, ~=~, etc.)
-- Built-in error testing with ~:cort-error~
-- Compatible with Emacs 22 and later
+- Assertions for expected errors (~:cort-error~) and error-free evaluation (~:cort-ok~)
+- Requires Emacs 24.1 or later
 
 * Installation
 
@@ -66,7 +66,8 @@ Run your tests with:
 
 In Emacs, run ~M-x cort-test-run~ to open the ~*Cort Results*~ buffer
 with test statuses, failure details, and diffs when ~diff~ is available.
-Press ~q~ to return to the previous buffer.
+Press ~q~ to return to the previous buffer. Re-evaluating a ~cort-deftest~
+replaces the cases for that name instead of adding duplicates.
 
 * Usage
 
@@ -98,6 +99,24 @@ expected errors:
 
 The first argument should be an [[https://www.gnu.org/software/emacs/manual/html_node/elisp/Standard-Errors.html#Standard-Errors][error symbol]], and the second is the form expected to raise that error.
 
+** Testing for Error-Free Evaluation
+
+Use ~:cort-ok~ when you care that a form completes, not what it returns.
+Cort evaluates the form once. Any return value passes, including ~nil~.
+An unexpected error is reported as an errored case, and the suite continues.
+
+#+begin_src emacs-lisp
+(cort-deftest normalizes-empty-input
+  '((:cort-ok (split-string "" "," t))))
+
+(cort-deftest accepts-valid-numbers
+  (cort-generate :cort-ok
+    '(((read "0"))
+      ((read "1.5")))))
+#+end_src
+
+Each row passed to ~cort-generate :cort-ok~ contains one form.
+
 ** Using Macros for Test Generation
 
 When writing many similar tests, use macros to reduce repetition:
@@ -117,6 +136,16 @@ When writing many similar tests, use macros to reduce repetition:
 This approach keeps your test definitions concise and maintainable.
 
 * CI Integration
+
+Run Cort in batch mode to print the case details and summary. The process
+exits with a nonzero status if any case fails or errors:
+
+#+begin_src sh
+emacs -Q --batch -L /path/to/ansi -L . -l your-package-tests.el -f cort-test-run
+#+end_src
+
+Add the directories containing your package and its dependencies to the load
+path with ~-L~ as needed.
 
 ** Makefile Example
 

@@ -174,6 +174,7 @@ CASE-LIST holds the new cases in declaration order."
 TESTLST evaluates at macro expansion time to a list of test forms.
 A comparison has the form (:COMPFUN GIVEN EXPECT BEFOREFN AFTERFN).
 An error test has the form (:cort-error EXPECTED-ERROR FORM).
+A no-error test has the form (:cort-ok FORM).
 The `:error' keyword is an alias for `:cort-error'."
   (declare (indent 1))
   (let* ((count 0)
@@ -191,7 +192,9 @@ The `:error' keyword is an alias for `:cort-error'."
                           (given (nth 1 test))
                           (expect (nth 2 test))
                           (before (nth 3 test))
-                          (after (nth 4 test)))
+                          (after (nth 4 test))
+                          ;; The longer form can still call a user comparator.
+                          (okp (and (eq method :cort-ok) (null (cddr test)))))
                      `(list ',test-name ',method ',given ',expect
                             ,(if (eq (car-safe before) 'lambda)
                                  `(function ,before)
@@ -199,18 +202,24 @@ The `:error' keyword is an alias for `:cort-error'."
                             ,(if (eq (car-safe after) 'lambda)
                                  `(function ,after)
                                `',after)
-                            ,@(if (memq method '(:cort-error :error))
-                                  `(nil (lambda ()
-                                          ,(cort--error-check-form given expect)))
-                                `((lambda () ,given) (lambda () ,expect)))
-                            ',name)))
+                            ,@(cond
+                               ((memq method '(:cort-error :error))
+                                `(nil (lambda ()
+                                        ,(cort--error-check-form given expect))))
+                               (okp `((lambda () ,given) nil))
+                               (t `((lambda () ,given) (lambda () ,expect))))
+                            ',name ,@(when okp '(t)))))
                  testlst*)))))
 
 
 ;;; generate
 
 (defvar cort-generate-fn
-  '((:macroexpand . (lambda (elm)
+  '((:cort-ok . (lambda (elm)
+                  (if (cdr elm)
+                      `(:cort-ok ,(car elm) ,(cadr elm))
+                    `(:cort-ok ,(car elm)))))
+    (:macroexpand . (lambda (elm)
                       `(:equal
                         (cort--macroexpand-1 ',(car elm))
                         ',(cadr elm))))
@@ -335,6 +344,7 @@ Return the total, failed and errored counts as a list."
              (given-fn (nth 6 test))
              (expect-fn (nth 7 test))
              (method-errorp (memq method '(:cort-error :error)))
+             (method-okp (and (eq method :cort-ok) (nth 9 test)))
              err-before err-after
              err res ret exp)
         (when beforefn
@@ -343,13 +353,18 @@ Return the total, failed and errored counts as a list."
         (unless err-before
           (setq res
                 (condition-case e
-                    (if method-errorp
-                        (if expect-fn
-                            (funcall expect-fn)
-                          (eval (cort--error-check-form given expect)))
+                    (cond
+                     (method-errorp
+                      (if expect-fn
+                          (funcall expect-fn)
+                        (eval (cort--error-check-form given expect))))
+                     (method-okp
+                      (funcall given-fn)
+                      t)
+                     (t
                       (setq ret (if given-fn (funcall given-fn) (eval given))
                             exp (if expect-fn (funcall expect-fn) (eval expect)))
-                      (funcall (intern (substring (symbol-name method) 1)) ret exp))
+                      (funcall (intern (substring (symbol-name method) 1)) ret exp)))
                   (error
                    (setq err e) nil))))
 
@@ -375,23 +390,31 @@ Return the total, failed and errored counts as a list."
              (format "%s %s\n" (red "[FAILED]") name)))
 
           (unless (or err-before res)
-            (if method-errorp
-                (with-ansi-princ
-                 (format "%s\n%s\n" (yellow "Given:") (cort-pp expect))
-                 (format "%s %s\n" (yellow "Expected-error:") (cort-pp given))
-                 (if err
-                     (format "%s %s\n" (yellow "Unexpected-error:") (cort-pp err))
-                   "No error was signaled.\n"))
+            (cond
+             (method-errorp
+              (with-ansi-princ
+               (format "%s\n%s\n" (yellow "Given:") (cort-pp expect))
+               (format "%s %s\n" (yellow "Expected-error:") (cort-pp given))
+               (if err
+                   (format "%s %s\n" (yellow "Unexpected-error:") (cort-pp err))
+                 "No error was signaled.\n")))
+             (method-okp
+              (with-ansi-princ
+               (format "%s\n%s\n" (yellow "Given:") (cort-pp given))
+               (format "%s %s\n" (yellow "Unexpected-error:") (cort-pp err))))
+             (t
               (with-ansi-princ
                (format "< Tested with %s >\n" (yellow (prin1-to-string method)))
                (format "%s\n%s\n" (yellow "Given:") (cort-pp given))
                (if err
                    (format "%s %s\n" (yellow "Unexpected-error:") (cort-pp err))
                  (format "%s\n%s\n" (yellow "Returned:") (cort-pp ret)))
-               (format "%s\n%s\n" (yellow "Expected:") (cort-pp expect))
+               (if err
+                   (format "%s\n%s\n" (yellow "Expected form:") (cort-pp expect))
+                 (format "%s\n%s\n" (yellow "Expected:") (cort-pp exp)))
                (unless err
                  (let ((diff (cort--diff ret exp)))
-                   (when diff (format "%s\n%s" (yellow "Diff:") diff)))))))
+                   (when diff (format "%s\n%s" (yellow "Diff:") diff))))))))
           (with-ansi-princ
            (when err-before
              (format "%s %s\n" (yellow "Error-before-hook:") (cort-pp err-before)))
@@ -401,7 +424,8 @@ Return the total, failed and errored counts as a list."
           (princ "\n"))))))
 
 (defun cort--run (report-p)
-  "Run the test suite and print the failure summary if REPORT-P is non-nil."
+  "Run the test suite, print the summary, and signal any test failure.
+If REPORT-P is non-nil, print the summary without signaling."
   (with-ansi-princ
    "\n"
    (yellow (format "Running %d tests..." (length cort-test-cases))) "\n"
@@ -416,9 +440,9 @@ Return the total, failed and errored counts as a list."
                           testc (- testc failc errorc) failc errorc emacs-version)))
     (princ "\n\n")
     (setq summary (with-ansi (if failed (red summary) (blue summary)) "\n\n"))
-    (if (and failed (not report-p))
-        (error "%s" summary)
-      (princ summary))))
+    (prog1 (princ summary)
+      (when (and failed (not report-p))
+        (error "%s" summary)))))
 
 ;;;###autoload
 (defun cort-test-run ()
