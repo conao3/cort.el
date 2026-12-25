@@ -29,6 +29,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'macroexp)
 (require 'ansi)
 (require 'ansi-color)
 
@@ -152,6 +153,16 @@ Please see original function for FORM, ENVIRONMENT usage."
        (ignore ,form)
      (,conditions t)))
 
+(defun cort--thunk-form (form)
+  "Return code for a function of no arguments that evaluates FORM.
+If expanding FORM signals an error, the function signals it when called,
+so that the error belongs to the test case and not to its definition."
+  (condition-case nil
+      (progn
+        (macroexpand-all form macroexpand-all-environment)
+        `(lambda () ,form))
+    (error `(lambda () (eval ',form t)))))
+
 (defun cort--register-tests (name case-list)
   "Replace the definition for NAME.
 CASE-LIST holds the new cases in declaration order."
@@ -204,10 +215,11 @@ The `:error' keyword is an alias for `:cort-error'."
                                `',after)
                             ,@(cond
                                ((memq method '(:cort-error :error))
-                                `(nil (lambda ()
-                                        ,(cort--error-check-form given expect))))
-                               (okp `((lambda () ,given) nil))
-                               (t `((lambda () ,given) (lambda () ,expect))))
+                                `(nil ,(cort--thunk-form
+                                        (cort--error-check-form given expect))))
+                               (okp `(,(cort--thunk-form given) nil))
+                               (t `(,(cort--thunk-form given)
+                                    ,(cort--thunk-form expect))))
                             ',name ,@(when okp '(t)))))
                  testlst*)))))
 

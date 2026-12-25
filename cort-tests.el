@@ -172,6 +172,35 @@
                (and (string-match-p "Unexpected-error:" output) t))))
      '((4 2 1) t t))))
 
+(defmacro cort-tests--reject (value)
+  "Signal an error for VALUE during macro expansion."
+  (error "Rejected value: %S" value))
+
+(cort-deftest macro-expansion-errors
+  '((:equal
+     (let ((cort-test-cases nil)
+           counts)
+       (cort-deftest before '((:= 1 1)))
+       (cort-deftest rejected
+         '((:cort-error 'error (cort-tests--reject "expected"))
+           (:equal (cort-tests--reject "given") nil)
+           (:equal nil (cort-tests--reject "expect"))
+           (:cort-ok (cort-tests--reject "ok"))))
+       (cort-deftest after '((:= 2 2)))
+       (let ((output (ansi-color-apply
+                      (with-output-to-string (setq counts (cort-test-run-1))))))
+         (list counts
+               (mapcar (lambda (pattern) (and (string-match-p pattern output) t))
+                       '("^\\[PASSED\\] rejected-1$"
+                         "^<<ERROR>> rejected-2$"
+                         "^Unexpected-error: (error \"Rejected value: \\\\\"given"
+                         "^<<ERROR>> rejected-3$"
+                         "^Unexpected-error: (error \"Rejected value: \\\\\"expect"
+                         "^<<ERROR>> rejected-4$"
+                         "^Unexpected-error: (error \"Rejected value: \\\\\"ok"
+                         "^\\[PASSED\\] after$")))))
+     '((6 0 3) (t t t t t t t t)))))
+
 (cort-deftest hook-errors
   '((:equal
      (let ((cort-test-cases nil)
