@@ -154,7 +154,7 @@ Please see original function for FORM, ENVIRONMENT usage."
      (,conditions t)))
 
 (defun cort--thunk-form (form)
-  "Return code for a function of no arguments that evaluates FORM.
+  "Return a zero-argument lambda form to evaluate FORM.
 If expanding FORM signals an error, the function signals it when called,
 so that the error belongs to the test case and not to its definition."
   (condition-case nil
