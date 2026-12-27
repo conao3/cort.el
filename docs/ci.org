@@ -1,0 +1,49 @@
+#+title: cort.el CI Integration
+#+author: conao3
+
+* Makefile Example
+
+#+begin_src makefile
+TOP       := $(dir $(lastword $(MAKEFILE_LIST)))
+EMACS     ?= emacs
+LOAD_PATH := -L $(TOP)
+BATCH     := $(EMACS) -Q --batch $(LOAD_PATH)
+
+ELS       := cort.el
+ELCS      := $(ELS:.el=.elc)
+
+all: build
+
+build: $(ELCS)
+
+%.elc: %.el
+	@printf "Compiling $<\n"
+	@$(BATCH) -f batch-byte-compile $<
+
+check: build
+	$(BATCH) -l cort-tests.el -f cort-test-run
+
+clean:
+	-find . -type f -name "*.elc" | xargs rm
+#+end_src
+
+* GitHub Actions Example
+
+#+begin_src yaml
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        emacs-version: ['27.2', '28.2', '29.1']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: purcell/setup-emacs@master
+        with:
+          version: ${{ matrix.emacs-version }}
+      - run: make check
+#+end_src

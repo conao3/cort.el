@@ -7,43 +7,23 @@
 [[https://github.com/conao3/cort.el/releases][https://img.shields.io/github/tag/conao3/cort.el.svg?style=flat-square]]
 [[https://melpa.org/#/cort][https://melpa.org/packages/cort-badge.svg]]
 
-A lightweight and flexible unit testing framework for Emacs Lisp.
+Writing repetitive assertion boilerplate in built-in ~ert.el~ clutters Emacs Lisp test files and makes failure diffs hard to scan. ~cort.el~ lets you declare table-like test cases with any comparison predicate, error checks, and readable diffs in Emacs and batch CI.
 
 [[./imgs/capture.png]]
 
-* Overview
-
-cort.el provides a simple yet powerful way to write unit tests for your Emacs Lisp packages. Unlike the built-in ~ert.el~, cort.el focuses on clear, readable error messages and a straightforward testing syntax.
-
-Key features:
-- Simple, intuitive test definition syntax
-- Support for any comparison function (~eq~, ~equal~, ~=~, etc.)
-- Assertions for expected errors (~:cort-error~) and error-free evaluation (~:cort-ok~)
-- Requires Emacs 24.1 or later
-
-* Installation
-
-** From MELPA
-
-#+begin_src emacs-lisp
-(require 'cort)
-#+end_src
-
-Or with ~use-package~:
-
-#+begin_src emacs-lisp
-(use-package cort)
-#+end_src
-
-** Manual Installation
-
-1. Place ~cort.el~ in your package root folder
-2. Create a test file named ~[package-name]-tests.el~
-3. Optionally set up a ~Makefile~ for automated testing
-
 * Quick Start
 
-Define your tests using ~cort-deftest~:
+Requires Emacs 24.1+, ~ansi~ 0.4.1+, and ~cl-lib~ 0.7.1+.
+
+#+begin_src emacs-lisp
+;; With leaf
+(leaf cort :ensure t)
+
+;; Or with use-package
+(use-package cort :ensure t)
+#+end_src
+
+Define tests with ~cort-deftest~ and run them with ~M-x cort-test-run~:
 
 #+begin_src emacs-lisp
 (require 'cort)
@@ -56,39 +36,25 @@ Define your tests using ~cort-deftest~:
 (cort-deftest string-operations
   '((:string= (concat "foo" "bar") "foobar")
     (:equal (split-string "a,b,c" ",") '("a" "b" "c"))))
-#+end_src
 
-Run your tests with:
-
-#+begin_src emacs-lisp
 (cort-test-run)
 #+end_src
 
-In Emacs, run ~M-x cort-test-run~ to open the ~*Cort Results*~ buffer
-with test statuses, failure details, and diffs when ~diff~ is available.
-Press ~q~ to return to the previous buffer. Re-evaluating a ~cort-deftest~
-replaces the cases for that name instead of adding duplicates.
+In Emacs, ~M-x cort-test-run~ opens ~*Cort Results*~ with statuses, failure details, and diffs when ~diff~ is available (press ~q~ to return). Re-evaluating a ~cort-deftest~ replaces its cases instead of appending duplicates.
 
-* Usage
+* Key Capabilities
 
-** Basic Test Cases
+- Any boolean predicate works as a keyword comparator: ~(:eq 'a 'a)~, ~(:equal '(1 2) '(1 2))~, ~(:= 100 100)~, ~(:string= "foo" "foo")~
+- Expected-error assertions via ~:cort-error~ (alias ~:error~)
+- Error-free evaluation assertions via ~:cort-ok~ and ~cort-generate :cort-ok~
+- Composable helper macros for generating repetitive test tables
+- Batch CI runner with nonzero exit code on failures or errors
 
-Test configurations accept lists of the form ~(:KEY GIVEN EXPECT)~, where ~KEY~ is any comparison function that returns a boolean:
-
-#+begin_src emacs-lisp
-(cort-deftest comparison-examples
-  '((:eq 'a 'a)              ; symbol equality
-    (:equal '(1 2) '(1 2))   ; structural equality
-    (:= 100 100)             ; numeric equality
-    (:string= "foo" "foo"))) ; string equality
-#+end_src
-
-This flexibility allows you to use any comparison function, making your tests expressive and readable.
+* Assertions
 
 ** Testing for Errors
 
-Use ~:cort-error~ (or its alias ~:error~) to verify that code raises
-expected errors:
+Pass an [[https://www.gnu.org/software/emacs/manual/html_node/elisp/Standard-Errors.html#Standard-Errors][error symbol]] and the form expected to signal it:
 
 #+begin_src emacs-lisp
 (cort-deftest error-handling
@@ -97,13 +63,9 @@ expected errors:
     (:cort-error 'void-variable (+ 1 undefined-var))))
 #+end_src
 
-The first argument should be an [[https://www.gnu.org/software/emacs/manual/html_node/elisp/Standard-Errors.html#Standard-Errors][error symbol]], and the second is the form expected to raise that error.
-
 ** Testing for Error-Free Evaluation
 
-Use ~:cort-ok~ when you care that a form completes, not what it returns.
-Cort evaluates the form once. Any return value passes, including ~nil~.
-An unexpected error is reported as an errored case, and the suite continues.
+Use ~:cort-ok~ when any return value (including ~nil~) passes as long as the form evaluates once without signaling an error:
 
 #+begin_src emacs-lisp
 (cort-deftest normalizes-empty-input
@@ -115,134 +77,30 @@ An unexpected error is reported as an errored case, and the suite continues.
       ((read "1.5")))))
 #+end_src
 
-Each row passed to ~cort-generate :cort-ok~ contains one form.
-
-** Using Macros for Test Generation
-
-When writing many similar tests, use macros to reduce repetition:
+** Macro Helpers
 
 #+begin_src emacs-lisp
-;; Define a helper macro for macro expansion tests
 (defmacro match-expansion (form expect)
   `(:equal (macroexpand ',form) ,expect))
 
-;; Use it in your tests
 (cort-deftest my-macro-test
   (match-expansion
    (my-package-require 'use-package)
    '(require 'use-package)))
 #+end_src
 
-This approach keeps your test definitions concise and maintainable.
-
 * CI Integration
 
-Run Cort in batch mode to print the case details and summary. The process
-exits with a nonzero status if any case fails or errors:
+Run tests in batch mode (exits nonzero on failure or error):
 
 #+begin_src sh
 emacs -Q --batch -L /path/to/ansi -L . -l your-package-tests.el -f cort-test-run
 #+end_src
 
-Add the directories containing your package and its dependencies to the load
-path with ~-L~ as needed.
-
-** Makefile Example
-
-#+begin_src makefile
-TOP       := $(dir $(lastword $(MAKEFILE_LIST)))
-EMACS     ?= emacs
-LOAD_PATH := -L $(TOP)
-BATCH     := $(EMACS) -Q --batch $(LOAD_PATH)
-
-ELS       := cort.el
-ELCS      := $(ELS:.el=.elc)
-
-all: build
-
-build: $(ELCS)
-
-%.elc: %.el
-	@printf "Compiling $<\n"
-	@$(BATCH) -f batch-byte-compile $<
-
-check: build
-	$(BATCH) -l cort-tests.el -f cort-test-run
-
-clean:
-	-find . -type f -name "*.elc" | xargs rm
-#+end_src
-
-** GitHub Actions
-
-#+begin_src yaml
-name: CI
-
-on: [push, pull_request]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        emacs-version: ['27.2', '28.2', '29.1']
-    steps:
-      - uses: actions/checkout@v4
-      - uses: purcell/setup-emacs@master
-        with:
-          version: ${{ matrix.emacs-version }}
-      - run: make check
-#+end_src
-
-* Migration Guide
-
-** v5.0 to v6.0
-
-- All functions and macros now use the ~cort-test~ prefix
-- Removed environment keywords (~:cort-if~, ~:cort-emacs<~, etc.)
-- Use standard condition functions in test definitions instead
-
-** v4.0 to v5.0
-
-- The second argument to ~cort-deftest~ now expects a list of forms
-- This change enables shorter, cleaner test definitions
-
-** v3.0 to v4.0
-
-- Renamed from ~cort~ to ~cort-test~
-- MELPA ignores ~*-test.el~ and ~*-tests.el~ by default, so this naming works well with package distribution
-
-** v2.0 to v3.0
-
-- Renamed from ~srt~ to ~cort~
-- All ~srt~ prefixes changed to ~cort~
-
-** v1.0 to v2.0
-
-- The ~:error~ flag changed to ~:srt-error~
-
-* Contributing
-
-Contributions are welcome. Feel free to open issues or submit pull requests on [[https://github.com/conao3/cort.el][GitHub]].
-
-The test suite runs across multiple Emacs versions, so don't worry about setting up a complete local testing environment. Submit your PR and the CI will verify compatibility.
+See [[docs/ci.org][docs/ci.org]] for complete ~Makefile~ and GitHub Actions workflow examples.
 
 * License
 
-#+begin_example
-GNU General Public License v3.0
-Copyright (c) Naoya Yamashita - https://conao3.com
-https://github.com/conao3/cort.el/blob/master/LICENSE
-#+end_example
+GPL-3.0. See [[LICENSE][LICENSE]] for details. Copyright (C) conao3.
 
-* Author
-
-- Naoya Yamashita ([[https://github.com/conao3][conao3]])
-
-* Contributors
-
-- Kazuya Sugiyama ([[https://github.com/Kzflute][Kzflute]])
-
-* Acknowledgments
-
-Thanks to the [[http://emacs-jp.github.io/][Emacs-JP]] community for their valuable feedback and suggestions during development.
+Contributors: Kazuya Sugiyama ([[https://github.com/Kzflute][Kzflute]]), with feedback from the [[http://emacs-jp.github.io/][Emacs-JP]] community.
